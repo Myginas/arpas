@@ -4,11 +4,12 @@
 # Description:	Script for LibreELEC to remove unnecessary audio and subtitles	#
 #				from media files. Convert not supported audio codecs.			#
 #				Rename files. Move metadata files. Clean nfo files.				#
-# Date: [2026-10-11]															#
-# Version: [2.2.0]																#
-# Add: parammeter "-a all" to select all audio tracks in automatic selection	#
-# Fix:  debug not show line numbers in dash								 		#
-#		run config file from same directory as script							#
+# Date: [2026-10-30]															#
+# Version: [2.2.1]																#
+# Fix:	FFmpeg warning: Multiple -c options specified for stream, only the last #
+#		option '-c:s copy' will be used. FFmpeg command video stream number.	#
+#		Do not create subfolder when destination given and NO_VIDEO selected.	#
+#		Set destination audio title with " symbol.								#	
 #################################################################################
 
 # Function to handle empty variables and set defaults.
@@ -245,11 +246,14 @@ convert_file(){
 		fi
 
 		# Rename parent movie folder if it same as file name.
-		if [ -f "${source%.*}.nfo" ] || [ -f "${source_directory}movie.nfo" ] || [ "$source_folder" = "$source_file_name" ]; then
+		if [ -f "${source%.*}.nfo" ] || [ -f "${source_directory}movie.nfo" ] || [ "$source_folder" = "$source_file_name" ] ; then
 			# Add folder if destination not same as source file name and destination.
 			if [ "$source_file_name" != "$destination_folder" ]; then
-				if [ "$destination_folder" != "$destination" ]
-				then destination_path="$destination_path$destination/"
+				if [ "$destination_folder" != "$destination" ]; then
+					if  [ "$destination" = "$source_file_name" ] && $NO_VIDEO_FLAG
+					then : # NOP
+					else destination_path="$destination_path$destination/"
+					fi
 				fi
 			else
 				# Replace destination_path with destination.
@@ -570,7 +574,7 @@ convert_file(){
 		selected_video_tracks="$(echo "$file_streams" | jq -r '.[] | select(.codec_type == "video" and .codec_name != "mjpeg" and .codec_name != "jpeg" and .codec_name != "png") | .index')"
 		destination_video_track_index=0
 		for selected_video_track in $selected_video_tracks; do
-			ffmpeg_command="-map 0:V:$selected_video_track -c:V:$destination_video_track_index copy -metadata:s:v:$destination_video_track_index title=\"\""
+			ffmpeg_command="-map 0:$selected_video_track -c:V:$destination_video_track_index copy -metadata:s:v:$destination_video_track_index title=\"\""
 			destination_video_track_index=$(( destination_video_track_index + 1 ))
 		done
 		unset destination_video_track_index selected_video_track
@@ -609,8 +613,9 @@ convert_file(){
 		fi
 
 		# Change audio title from existing destination file.
-		if [ -n "$source_audio_index" ] && [ "$source_audio_index" -eq "$audio_track" ] && [ -n "$destination_audio_title" ]
-		then ffmpeg_command="$ffmpeg_command -metadata:s:a:$destination_audio_track_index title=\"$destination_audio_title\""
+		if [ -n "$source_audio_index" ] && [ "$source_audio_index" -eq "$audio_track" ] && [ -n "$destination_audio_title" ]; then
+			destination_audio_title=$(printf '%s' "$destination_audio_title" | sed 's/"/\\"/g')
+			ffmpeg_command="$ffmpeg_command -metadata:s:a:$destination_audio_track_index title=\"$destination_audio_title\""
 		fi
 
 		destination_audio_track_index=$(( destination_audio_track_index + 1 ))
@@ -621,15 +626,15 @@ convert_file(){
 	if [ -n "$subtitle_tracks" ]; then
 		destination_subtitle_track_index=0
 		for subtitle_track in $subtitle_tracks; do
-			# Do not convert subtitles.
-			ffmpeg_command="$ffmpeg_command -map 0:$subtitle_track -c:s copy"
-
+			ffmpeg_command="$ffmpeg_command -map 0:$subtitle_track"
 			# Change subtitle title from existing destination file.
 			if [ -n "$source_subtitle_index" ] && [ "$source_subtitle_index" -eq "$subtitle_track" ] && [ -n "$destination_subtitles_title" ]
 			then ffmpeg_command="$ffmpeg_command -metadata:s:s:$destination_subtitle_track_index title=\"$destination_subtitle_title\""
 			fi
 			destination_subtitle_track_index=$(( destination_subtitle_track_index + 1 ))
 		done
+		# Do not convert subtitles.
+		ffmpeg_command="$ffmpeg_command -c:s copy"
 		unset subtitle_track destination_subtitle_track_index destination_subtitles_title
 	fi
 
